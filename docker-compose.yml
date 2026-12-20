@@ -1,0 +1,111 @@
+name: vyshmarket
+
+x-service-env: &service-env
+  ASPNETCORE_ENVIRONMENT: Production
+  RabbitMq__Host: rabbitmq
+  RabbitMq__Port: "5672"
+  RabbitMq__User: vyshmarket
+  RabbitMq__Password: vyshmarket
+
+services:
+  rabbitmq:
+    image: rabbitmq:3.13-management
+    hostname: rabbitmq
+    environment:
+      RABBITMQ_DEFAULT_USER: vyshmarket
+      RABBITMQ_DEFAULT_PASS: vyshmarket
+    ports:
+      - "5672:5672"     # AMQP
+      - "15672:15672"   # Management UI: http://localhost:15672 (vyshmarket / vyshmarket)
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
+      interval: 5s
+      timeout: 10s
+      retries: 20
+      start_period: 15s
+
+  orders-db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: orders
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    ports:
+      - "5433:5432"
+    volumes:
+      - orders-db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d orders"]
+      interval: 3s
+      timeout: 5s
+      retries: 20
+
+  payments-db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: payments
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    ports:
+      - "5434:5432"
+    volumes:
+      - payments-db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d payments"]
+      interval: 3s
+      timeout: 5s
+      retries: 20
+
+  orders-service:
+    build:
+      context: .
+      dockerfile: src/OrdersService/Dockerfile
+    environment:
+      <<: *service-env
+      ConnectionStrings__Default: "Host=orders-db;Port=5432;Database=orders;Username=postgres;Password=postgres"
+    ports:
+      - "8081:8080"     # Swagger: http://localhost:8081/swagger
+    depends_on:
+      orders-db:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    restart: unless-stopped
+
+  payments-service:
+    build:
+      context: .
+      dockerfile: src/PaymentsService/Dockerfile
+    environment:
+      <<: *service-env
+      ConnectionStrings__Default: "Host=payments-db;Port=5432;Database=payments;Username=postgres;Password=postgres"
+    ports:
+      - "8082:8080"     # Swagger: http://localhost:8082/swagger
+    depends_on:
+      payments-db:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    restart: unless-stopped
+
+  api-gateway:
+    build:
+      context: .
+      dockerfile: src/ApiGateway/Dockerfile
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      ReverseProxy__Clusters__orders__Destinations__d1__Address: "http://orders-service:8080/"
+      ReverseProxy__Clusters__payments__Destinations__d1__Address: "http://payments-service:8080/"
+    ports:
+      - "8080:8080"     # Единая точка входа + общий Swagger UI: http://localhost:8080/swagger
+    depends_on:
+      - orders-service
+      - payments-service
+    restart: unless-stopped
+
+volumes:
+  rabbitmq-data:
+  orders-db-data:
+  payments-db-data:

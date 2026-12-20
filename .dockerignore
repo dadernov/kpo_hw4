@@ -1,0 +1,10 @@
+**/bin/
+**/obj/
+**/.vs/
+**/.idea/
+**/*.user
+tests/
+postman/
+scripts/
+*.md
+.git/
